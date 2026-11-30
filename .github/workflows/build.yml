@@ -92,6 +92,93 @@ jobs:
           docker build -f e2e/delete/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:r2-d-$LATEST_SHA .
           docker push ${{ vars.IMAGE_REGISTRY }}:r2-d-$LATEST_SHA
 
+      # BCE-63731 Dockerfile-to-image linkage demo (temporary): one real build per demo/ Dockerfile, each with a different build tool.
+      - name: 🧪 BCE-63731 demo docker build -f
+        continue-on-error: true
+        run: |
+          docker build -f demo/tech-docker-cli/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-docker-cli-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-docker-cli-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo docker build <context> (no -f)
+        continue-on-error: true
+        run: |
+          docker build -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildkit-context-no-f-$LATEST_SHA demo/tech-buildkit-context-no-f
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildkit-context-no-f-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo docker build -f "$DOCKERFILE"
+        continue-on-error: true
+        env:
+          DOCKERFILE: demo/tech-env-var-path/Dockerfile
+        run: |
+          docker build -f "$DOCKERFILE" -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-env-var-path-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-env-var-path-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo multi-stage
+        continue-on-error: true
+        run: |
+          docker build -f demo/tech-multistage/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-multistage-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-multistage-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo EXACT_PATH
+        continue-on-error: true
+        run: |
+          docker build -f demo/link-exact-path/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-link-exact-path-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-link-exact-path-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo UNIQUE_SUFFIX (working-directory demo, path without demo/)
+        continue-on-error: true
+        working-directory: demo
+        run: |
+          docker build -f link-unique-suffix/api/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-link-unique-suffix-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-link-unique-suffix-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo FINGERPRINT (root Dockerfile copied outside the repo, the log path matches no repo file)
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/demo-fingerprint"
+          cp Dockerfile "$RUNNER_TEMP/demo-fingerprint/Dockerfile"
+          docker build --label demo-case=link-fingerprint -f "$RUNNER_TEMP/demo-fingerprint/Dockerfile" -t ${{ vars.IMAGE_REGISTRY }}:demo-link-fingerprint-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-link-fingerprint-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo podman build -f
+        continue-on-error: true
+        run: |
+          podman build -f demo/tech-podman/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-podman-$LATEST_SHA .
+          podman save --format docker-archive -o "$RUNNER_TEMP/podman.tar" ${{ vars.IMAGE_REGISTRY }}:demo-tech-podman-$LATEST_SHA && docker load -i "$RUNNER_TEMP/podman.tar"
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-podman-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo buildah bud -f
+        continue-on-error: true
+        run: |
+          buildah bud -f demo/tech-buildah/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildah-$LATEST_SHA .
+          buildah push ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildah-$LATEST_SHA docker-archive:$RUNNER_TEMP/buildah.tar && docker load -i "$RUNNER_TEMP/buildah.tar"
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildah-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo kaniko --dockerfile
+        continue-on-error: true
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -v "$HOME/.docker/config.json:/kaniko/.docker/config.json:ro" --entrypoint /kaniko/executor gcr.io/kaniko-project/executor:v1.23.2 --context=dir://. --dockerfile=demo/tech-kaniko/Dockerfile --destination=${{ vars.IMAGE_REGISTRY }}:demo-tech-kaniko-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo buildx builder (not the default builder, so the docker builds above are unaffected)
+        continue-on-error: true
+        run: docker buildx create --name demo-builder --driver docker-container --bootstrap
+
+      - name: 🧪 BCE-63731 demo docker buildx build --push
+        continue-on-error: true
+        run: |
+          docker buildx build --builder demo-builder --push -f demo/tech-buildx-push/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildx-push-$LATEST_SHA .
+
+      - name: 🧪 BCE-63731 demo docker/build-push-action
+        continue-on-error: true
+        uses: docker/build-push-action@v6
+        with:
+          builder: demo-builder
+          context: .
+          file: demo/tech-build-push-action/Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ vars.IMAGE_REGISTRY }}:demo-tech-build-push-action-${{ env.LATEST_SHA }}
+
       - name: 📤 Set Output for Latest SHA
         id: export-sha
         run: echo "sha=$LATEST_SHA" >> $GITHUB_OUTPUT
@@ -142,4 +229,11 @@ jobs:
         run: |
           for c in t1 t2 d; do
             kubectl create deployment e2e-r2-$c --image=${{ vars.IMAGE_REGISTRY }}:r2-$c-$LATEST_SHA -n default --dry-run=client -o yaml | kubectl apply -f -
+          done
+
+      - name: 🧪 BCE-63731 demo deploy (runtime images for the demo Dockerfiles)
+        continue-on-error: true
+        run: |
+          for c in tech-docker-cli tech-buildkit-context-no-f tech-env-var-path tech-multistage link-exact-path link-unique-suffix link-fingerprint tech-podman tech-buildah tech-kaniko tech-buildx-push tech-build-push-action; do
+            kubectl create deployment demo-$c --image=${{ vars.IMAGE_REGISTRY }}:demo-$c-$LATEST_SHA -n default --dry-run=client -o yaml | kubectl apply -f -
           done

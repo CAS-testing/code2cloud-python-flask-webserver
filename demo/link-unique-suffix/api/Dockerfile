@@ -5,4 +5,4 @@ ENV DEMO_CASE=link-unique-suffix
 RUN useradd -u 10021 demouser
 USER demouser
 EXPOSE 5000
-CMD ["python", "-m", "http.server", "5000", "--directory", "/srv/r2-suffix/www"]
+CMD ["sleep", "infinity"]

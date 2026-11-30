@@ -5,4 +5,4 @@ ENV DEMO_CASE=link-exact-path
 RUN useradd -u 10020 demouser
 USER demouser
 EXPOSE 5000
-CMD ["python", "-m", "http.server", "5000", "--directory", "/srv/r2-exact/www"]
+CMD ["sleep", "infinity"]
