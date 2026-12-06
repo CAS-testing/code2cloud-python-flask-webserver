@@ -179,6 +179,51 @@ jobs:
           provenance: false
           tags: ${{ vars.IMAGE_REGISTRY }}:demo-tech-build-push-action-${{ env.LATEST_SHA }}
 
+      # BCE-65098 follow-up E2E (temporary): build-arg, --target, Dockerfile changed before/after linking, wrong path, path-missing reasons.
+      - name: 🧪 BCE-65098 fu docker build --build-arg
+        continue-on-error: true
+        run: |
+          docker build --build-arg APP_VERSION=2.5.0 -f demo/followups/fu-build-arg/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-build-arg-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-build-arg-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu docker build --target runtime
+        continue-on-error: true
+        run: |
+          docker build --target runtime -f demo/followups/fu-target/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-target-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-target-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu Dockerfile changed before the link
+        continue-on-error: true
+        run: |
+          docker build -f demo/followups/fu-changed-before-link/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-changed-before-link-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-changed-before-link-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu Dockerfile changed after the link
+        continue-on-error: true
+        run: |
+          docker build -f demo/followups/fu-changed-after-link/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-changed-after-link-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-changed-after-link-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu wrong path in the log (decoy path, real content)
+        continue-on-error: true
+        run: |
+          cp demo/followups/fu-wrong-path-real/Dockerfile demo/followups/fu-wrong-path-decoy/Dockerfile
+          docker build -f demo/followups/fu-wrong-path-decoy/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-wrong-path-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-wrong-path-$LATEST_SHA
+          git checkout -- demo/followups/fu-wrong-path-decoy/Dockerfile
+
+      - name: 🧪 BCE-65098 fu path from $(cat ...) (unresolved variable)
+        continue-on-error: true
+        run: |
+          docker build -f "$(cat demo/followups/fu-unresolved-path/dfpath.txt)" -t ${{ vars.IMAGE_REGISTRY }}:fu-unresolved-path-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-unresolved-path-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu Dockerfile from stdin (-f -)
+        continue-on-error: true
+        run: |
+          docker build -f - -t ${{ vars.IMAGE_REGISTRY }}:fu-stdin-$LATEST_SHA . < demo/followups/fu-stdin/Dockerfile
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-stdin-$LATEST_SHA
+
       - name: 📤 Set Output for Latest SHA
         id: export-sha
         run: echo "sha=$LATEST_SHA" >> $GITHUB_OUTPUT
@@ -236,4 +281,11 @@ jobs:
         run: |
           for c in tech-docker-cli tech-buildkit-context-no-f tech-env-var-path tech-multistage link-exact-path link-unique-suffix link-fingerprint tech-podman tech-buildah tech-kaniko tech-buildx-push tech-build-push-action; do
             kubectl create deployment demo-$c --image=${{ vars.IMAGE_REGISTRY }}:demo-$c-$LATEST_SHA -n default --dry-run=client -o yaml | kubectl apply -f -
+          done
+
+      - name: 🧪 BCE-65098 fu deploy (runtime images for the follow-up Dockerfiles)
+        continue-on-error: true
+        run: |
+          for c in fu-build-arg fu-target fu-changed-before-link fu-changed-after-link fu-wrong-path fu-unresolved-path fu-stdin; do
+            kubectl create deployment $c --image=${{ vars.IMAGE_REGISTRY }}:$c-$LATEST_SHA -n default --dry-run=client -o yaml | kubectl apply -f -
           done
