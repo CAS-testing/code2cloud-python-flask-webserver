@@ -1,7 +1,7 @@
 # BCE-65098 follow-up: built with --target runtime; the last stage (debug) is not the image
 FROM python:3.10-slim AS base
 WORKDIR /app
-RUN pip install --no-cache-dir flask==3.0.3
+RUN pip install --no-cache-dir flask==3.0.2
 
 FROM base AS runtime
 ENV DEMO_CASE=fu-target-runtime
