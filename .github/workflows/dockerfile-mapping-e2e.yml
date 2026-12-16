@@ -1,0 +1,318 @@
+name: Dockerfile mapping E2E
+
+# Manual only: GitHub -> Actions -> "Dockerfile mapping E2E" -> "Run workflow".
+# Never triggered by push / PR. Builds and pushes the Dockerfile-to-image linkage test images
+# (BCE-63729 r2, BCE-63731 demo, BCE-65098 follow-ups) and optionally deploys them to EKS so the
+# images also show up as runtime images.
+on:
+  workflow_dispatch:
+    inputs:
+      run_r2:
+        description: 'BCE-63729 r2 builds (T1 EXACT_PATH, T2 UNIQUE_SUFFIX, D to-be-deleted)'
+        type: boolean
+        default: true
+      run_extra_paths:
+        description: 'BCE-63731 extra Dockerfile paths (containers/Containerfile, docker/prod.Dockerfile, multi/Dockerfile, svc/api/Dockerfile)'
+        type: boolean
+        default: true
+      run_demo:
+        description: 'BCE-63731 demo builds (one build tool per demo/ Dockerfile)'
+        type: boolean
+        default: true
+      run_followups:
+        description: 'BCE-65098 follow-up builds (build-arg, --target, changed before/after link, wrong path, unresolved path, stdin)'
+        type: boolean
+        default: true
+      deploy:
+        description: 'Deploy the built images to EKS (runtime images)'
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write   # Required for OIDC role assumption
+  contents: read
+
+concurrency:
+  group: dockerfile-mapping-e2e
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      latest_sha: ${{ steps.export-sha.outputs.sha }}
+
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🔐 Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: arn:aws:iam::980573775279:role/github_actions
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: 🔐 Authenticate to AWS ECR
+        run: |
+          aws ecr get-login-password --region ${{ vars.AWS_REGION }} | \
+          docker login --username AWS --password-stdin ${{ vars.IMAGE_REGISTRY }}
+
+      - name: 📌 Export SHA
+        id: export-sha
+        run: |
+          LATEST_SHA=$(git rev-parse HEAD)
+          echo "LATEST_SHA=$LATEST_SHA" >> $GITHUB_ENV
+          echo "sha=$LATEST_SHA" >> $GITHUB_OUTPUT
+
+      # ---------------------------------------------------------------- BCE-63729 r2
+      - name: 🧪 BCE-63729 r2 T1 build (explicit -f, EXACT_PATH)
+        if: inputs.run_r2
+        continue-on-error: true
+        run: |
+          docker build -f e2e/exact.Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:r2-t1-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:r2-t1-$LATEST_SHA
+
+      - name: 🧪 BCE-63729 r2 T2 build (working-directory, UNIQUE_SUFFIX)
+        if: inputs.run_r2
+        continue-on-error: true
+        working-directory: e2e
+        run: |
+          docker build -f suffix/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:r2-t2-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:r2-t2-$LATEST_SHA
+
+      - name: 🧪 BCE-63729 r2 D build (Dockerfile to be deleted)
+        if: inputs.run_r2
+        continue-on-error: true
+        run: |
+          docker build -f e2e/delete/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:r2-d-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:r2-d-$LATEST_SHA
+
+      # ---------------------------------------------------------------- BCE-63731 extra Dockerfile paths (e2caee5)
+      - name: 🧪 BCE-63731 non-default file name (containers/Containerfile)
+        if: inputs.run_extra_paths
+        continue-on-error: true
+        run: |
+          docker build -f containers/Containerfile -t ${{ vars.IMAGE_REGISTRY }}:e2e63731-containerfile-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:e2e63731-containerfile-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 named *.Dockerfile (docker/prod.Dockerfile)
+        if: inputs.run_extra_paths
+        continue-on-error: true
+        run: |
+          docker build -f docker/prod.Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:e2e63731-prod-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:e2e63731-prod-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 multi-stage in a subdirectory (multi/Dockerfile)
+        if: inputs.run_extra_paths
+        continue-on-error: true
+        run: |
+          docker build -f multi/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:e2e63731-multi-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:e2e63731-multi-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 nested service Dockerfile (svc/api/Dockerfile)
+        if: inputs.run_extra_paths
+        continue-on-error: true
+        run: |
+          docker build -f svc/api/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:e2e63731-svc-api-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:e2e63731-svc-api-$LATEST_SHA
+
+      # ---------------------------------------------------------------- BCE-63731 demo
+      - name: 🧪 BCE-63731 demo docker build -f
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          docker build -f demo/tech-docker-cli/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-docker-cli-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-docker-cli-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo docker build <context> (no -f)
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          docker build -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildkit-context-no-f-$LATEST_SHA demo/tech-buildkit-context-no-f
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildkit-context-no-f-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo docker build -f "$DOCKERFILE"
+        if: inputs.run_demo
+        continue-on-error: true
+        env:
+          DOCKERFILE: demo/tech-env-var-path/Dockerfile
+        run: |
+          docker build -f "$DOCKERFILE" -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-env-var-path-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-env-var-path-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo multi-stage
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          docker build -f demo/tech-multistage/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-multistage-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-multistage-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo EXACT_PATH
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          docker build -f demo/link-exact-path/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-link-exact-path-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-link-exact-path-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo UNIQUE_SUFFIX (working-directory demo, path without demo/)
+        if: inputs.run_demo
+        continue-on-error: true
+        working-directory: demo
+        run: |
+          docker build -f link-unique-suffix/api/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-link-unique-suffix-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-link-unique-suffix-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo FINGERPRINT (root Dockerfile copied outside the repo, the log path matches no repo file)
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/demo-fingerprint"
+          cp Dockerfile "$RUNNER_TEMP/demo-fingerprint/Dockerfile"
+          docker build --label demo-case=link-fingerprint -f "$RUNNER_TEMP/demo-fingerprint/Dockerfile" -t ${{ vars.IMAGE_REGISTRY }}:demo-link-fingerprint-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-link-fingerprint-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo podman build -f
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          podman build -f demo/tech-podman/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-podman-$LATEST_SHA .
+          podman save --format docker-archive -o "$RUNNER_TEMP/podman.tar" ${{ vars.IMAGE_REGISTRY }}:demo-tech-podman-$LATEST_SHA && docker load -i "$RUNNER_TEMP/podman.tar"
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-podman-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo buildah bud -f
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          buildah bud -f demo/tech-buildah/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildah-$LATEST_SHA .
+          buildah push ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildah-$LATEST_SHA docker-archive:$RUNNER_TEMP/buildah.tar && docker load -i "$RUNNER_TEMP/buildah.tar"
+          docker push ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildah-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo kaniko --dockerfile
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -v "$HOME/.docker/config.json:/kaniko/.docker/config.json:ro" --entrypoint /kaniko/executor gcr.io/kaniko-project/executor:v1.23.2 --context=dir://. --dockerfile=demo/tech-kaniko/Dockerfile --destination=${{ vars.IMAGE_REGISTRY }}:demo-tech-kaniko-$LATEST_SHA
+
+      - name: 🧪 BCE-63731 demo buildx builder (not the default builder, so the docker builds above are unaffected)
+        if: inputs.run_demo
+        continue-on-error: true
+        run: docker buildx create --name demo-builder --driver docker-container --bootstrap
+
+      - name: 🧪 BCE-63731 demo docker buildx build --push
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          docker buildx build --builder demo-builder --push -f demo/tech-buildx-push/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:demo-tech-buildx-push-$LATEST_SHA .
+
+      - name: 🧪 BCE-63731 demo docker/build-push-action
+        if: inputs.run_demo
+        continue-on-error: true
+        uses: docker/build-push-action@v6
+        with:
+          builder: demo-builder
+          context: .
+          file: demo/tech-build-push-action/Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ vars.IMAGE_REGISTRY }}:demo-tech-build-push-action-${{ env.LATEST_SHA }}
+
+      # ---------------------------------------------------------------- BCE-65098 follow-ups
+      - name: 🧪 BCE-65098 fu docker build --build-arg
+        if: inputs.run_followups
+        continue-on-error: true
+        run: |
+          docker build --build-arg APP_VERSION=2.5.0 -f demo/followups/fu-build-arg/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-build-arg-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-build-arg-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu docker build --target runtime
+        if: inputs.run_followups
+        continue-on-error: true
+        run: |
+          docker build --target runtime -f demo/followups/fu-target/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-target-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-target-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu Dockerfile changed before the link
+        if: inputs.run_followups
+        continue-on-error: true
+        run: |
+          docker build -f demo/followups/fu-changed-before-link/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-changed-before-link-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-changed-before-link-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu Dockerfile changed after the link
+        if: inputs.run_followups
+        continue-on-error: true
+        run: |
+          docker build -f demo/followups/fu-changed-after-link/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-changed-after-link-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-changed-after-link-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu wrong path in the log (decoy path, real content)
+        if: inputs.run_followups
+        continue-on-error: true
+        run: |
+          cp demo/followups/fu-wrong-path-real/Dockerfile demo/followups/fu-wrong-path-decoy/Dockerfile
+          docker build -f demo/followups/fu-wrong-path-decoy/Dockerfile -t ${{ vars.IMAGE_REGISTRY }}:fu-wrong-path-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-wrong-path-$LATEST_SHA
+          git checkout -- demo/followups/fu-wrong-path-decoy/Dockerfile
+
+      - name: 🧪 BCE-65098 fu path from $(cat ...) (unresolved variable)
+        if: inputs.run_followups
+        continue-on-error: true
+        run: |
+          docker build -f "$(cat demo/followups/fu-unresolved-path/dfpath.txt)" -t ${{ vars.IMAGE_REGISTRY }}:fu-unresolved-path-$LATEST_SHA .
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-unresolved-path-$LATEST_SHA
+
+      - name: 🧪 BCE-65098 fu Dockerfile from stdin (-f -)
+        if: inputs.run_followups
+        continue-on-error: true
+        run: |
+          docker build -f - -t ${{ vars.IMAGE_REGISTRY }}:fu-stdin-$LATEST_SHA . < demo/followups/fu-stdin/Dockerfile
+          docker push ${{ vars.IMAGE_REGISTRY }}:fu-stdin-$LATEST_SHA
+
+  deploy-to-eks:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    if: inputs.deploy
+    env:
+      LATEST_SHA: ${{ needs.build-and-push.outputs.latest_sha }}
+
+    steps:
+      - name: 🔐 Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: arn:aws:iam::980573775279:role/github_actions
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: 🔄 Update Kubeconfig for EKS
+        run: aws eks update-kubeconfig --name ${{ vars.EKS_NAME }} --region ${{ vars.AWS_REGION }}
+
+      - name: 🧪 BCE-63729 r2 deploy test images
+        if: inputs.run_r2
+        continue-on-error: true
+        run: |
+          for c in t1 t2 d; do
+            kubectl create deployment e2e-r2-$c --image=${{ vars.IMAGE_REGISTRY }}:r2-$c-$LATEST_SHA -n default --dry-run=client -o yaml | kubectl apply -f -
+          done
+
+      - name: 🧪 BCE-63731 extra paths deploy
+        if: inputs.run_extra_paths
+        continue-on-error: true
+        run: |
+          for c in containerfile prod multi svc-api; do
+            kubectl create deployment e2e63731-$c --image=${{ vars.IMAGE_REGISTRY }}:e2e63731-$c-$LATEST_SHA -n default --dry-run=client -o yaml | kubectl apply -f -
+          done
+
+      - name: 🧪 BCE-63731 demo deploy (runtime images for the demo Dockerfiles)
+        if: inputs.run_demo
+        continue-on-error: true
+        run: |
+          for c in tech-docker-cli tech-buildkit-context-no-f tech-env-var-path tech-multistage link-exact-path link-unique-suffix link-fingerprint tech-podman tech-buildah tech-kaniko tech-buildx-push tech-build-push-action; do
+            kubectl create deployment demo-$c --image=${{ vars.IMAGE_REGISTRY }}:demo-$c-$LATEST_SHA -n default --dry-run=client -o yaml | kubectl apply -f -
+          done
+
+      - name: 🧪 BCE-65098 fu deploy (runtime images for the follow-up Dockerfiles)
+        if: inputs.run_followups
+        continue-on-error: true
+        run: |
+          for c in fu-build-arg fu-target fu-changed-before-link fu-changed-after-link fu-wrong-path fu-unresolved-path fu-stdin; do
+            kubectl create deployment $c --image=${{ vars.IMAGE_REGISTRY }}:$c-$LATEST_SHA -n default --dry-run=client -o yaml | kubectl apply -f -
+          done
